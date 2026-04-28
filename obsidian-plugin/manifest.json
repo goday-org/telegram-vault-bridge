@@ -1,0 +1,10 @@
+{
+  "id": "telegram-vault-bridge",
+  "name": "Telegram Vault Bridge",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.0",
+  "description": "Sync an Obsidian-compatible vault with a Telegram webhook service backed by GitHub.",
+  "author": "nicoleli",
+  "license": "Apache-2.0",
+  "isDesktopOnly": false
+}

@@ -1,0 +1,13 @@
+.DS_Store
+.claude/
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+coverage/
+.vercel/
+service/.vercel/
+service/.env
+service/.env.local
+obsidian-plugin/data.json
