@@ -157,6 +157,10 @@ globalThis.fetch = async (url, options = {}) => {
     });
   }
 
+  if (String(url).includes("/contents/Notes/missing-delete.md")) {
+    return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+  }
+
   if (String(url) === "https://raw.test/large.png") {
     return new Response(Buffer.from([9, 8, 7, 6]));
   }
@@ -358,6 +362,19 @@ await fileHandler(deleteReq, deleteRes);
 
 if (deleteRes.statusCode !== 200 || deleteRes.body?.file?.deleted !== true) {
   throw new Error(`delete handler failed: ${JSON.stringify(deleteRes.body)}`);
+}
+
+const missingDeleteReq = {
+  method: "DELETE",
+  headers: { "x-sync-token": "sync-test-token" },
+  query: { path: "Notes/missing-delete.md" },
+  body: { sha: "stale-delete-sha" }
+};
+const missingDeleteRes = makeRes();
+await fileHandler(missingDeleteReq, missingDeleteRes);
+
+if (missingDeleteRes.statusCode !== 200 || missingDeleteRes.body?.file?.deleted !== false) {
+  throw new Error(`missing delete handler failed: ${JSON.stringify(missingDeleteRes.body)}`);
 }
 
 const conflictReq = {

@@ -62,7 +62,7 @@ function conflictPath(path) {
 }
 
 function shouldSyncPath(path) {
-  return !path.startsWith(".obsidian/") && !path.startsWith(".trash/") && !path.startsWith(".telegram-vault-bridge/");
+  return path.split("/").every((part) => part && !part.startsWith("."));
 }
 
 async function mapWithConcurrency(items, limit, worker) {
@@ -351,6 +351,12 @@ class TelegramVaultBridgePlugin extends Plugin {
 
       const local = await this.readLocalFile(path);
       const remote = remoteByPath.get(path);
+
+      if (!local && !remote) {
+        delete this.settings.remoteShas[path];
+        delete this.settings.localHashes[path];
+        continue;
+      }
 
       if (!local && remote) {
         if (remote.sha === this.settings.remoteShas[path]) {

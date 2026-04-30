@@ -242,6 +242,10 @@ export async function deleteVaultFile(path, message, sha) {
     }
   );
 
+  if (!payload) {
+    return { path, deleted: false };
+  }
+
   return {
     path,
     deleted: true,
