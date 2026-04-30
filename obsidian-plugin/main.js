@@ -13,6 +13,8 @@ const DEFAULT_SETTINGS = {
 
 const PULL_CONCURRENCY = 6;
 const MODIFY_DEBOUNCE_MS = 3000;
+const DIRECT_UPLOAD_MAX_BYTES = 3 * 1024 * 1024;
+const CHUNK_UPLOAD_BYTES = 768 * 1024;
 
 function normalizeServiceUrl(value) {
   return (value || "").trim().replace(/\/+$/, "");
@@ -60,7 +62,7 @@ function conflictPath(path) {
 }
 
 function shouldSyncPath(path) {
-  return !path.startsWith(".obsidian/") && !path.startsWith(".trash/");
+  return !path.startsWith(".obsidian/") && !path.startsWith(".trash/") && !path.startsWith(".telegram-vault-bridge/");
 }
 
 async function mapWithConcurrency(items, limit, worker) {
@@ -291,6 +293,49 @@ class TelegramVaultBridgePlugin extends Plugin {
     });
   }
 
+  async putRemoteFile(path, local, message, sha) {
+    const byteLength = local.buffer.byteLength || 0;
+
+    if (byteLength <= DIRECT_UPLOAD_MAX_BYTES) {
+      return this.request(`/api/sync/file?path=${encodeURIComponent(path)}`, {
+        method: "PUT",
+        body: {
+          contentBase64: local.contentBase64,
+          message,
+          sha
+        }
+      });
+    }
+
+    const uploadId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+    const totalChunks = Math.ceil(byteLength / CHUNK_UPLOAD_BYTES);
+
+    for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex += 1) {
+      const start = chunkIndex * CHUNK_UPLOAD_BYTES;
+      const end = Math.min(start + CHUNK_UPLOAD_BYTES, byteLength);
+      await this.request(`/api/sync/file?path=${encodeURIComponent(path)}`, {
+        method: "PUT",
+        body: {
+          uploadId,
+          chunkIndex,
+          totalChunks,
+          chunkBase64: arrayBufferToBase64(local.buffer.slice(start, end))
+        }
+      });
+    }
+
+    return this.request(`/api/sync/file?path=${encodeURIComponent(path)}`, {
+      method: "PUT",
+      body: {
+        uploadId,
+        totalChunks,
+        finalize: true,
+        message,
+        sha
+      }
+    });
+  }
+
   async reconcileDeletes(remoteFiles) {
     const remoteByPath = new Map(remoteFiles.map((file) => [file.path, file]));
     const knownPaths = new Set([
@@ -399,14 +444,7 @@ class TelegramVaultBridgePlugin extends Plugin {
 
     let result;
     try {
-      result = await this.request(`/api/sync/file?path=${encodeURIComponent(file.path)}`, {
-        method: "PUT",
-        body: {
-          contentBase64: local.contentBase64,
-          message: `Sync ${file.path}`,
-          sha: this.settings.remoteShas[file.path]
-        }
-      });
+      result = await this.putRemoteFile(file.path, local, `Sync ${file.path}`, this.settings.remoteShas[file.path]);
     } catch (error) {
       if (!["github_conflict", "github_validation_failed"].includes(error.message)) {
         throw error;
@@ -424,14 +462,7 @@ class TelegramVaultBridgePlugin extends Plugin {
         this.settings.localHashes[path] = remoteHash;
       }
 
-      result = await this.request(`/api/sync/file?path=${encodeURIComponent(file.path)}`, {
-        method: "PUT",
-        body: {
-          contentBase64: local.contentBase64,
-          message: `Sync ${file.path} after conflict`,
-          sha: remoteFile.sha
-        }
-      });
+      result = await this.putRemoteFile(file.path, local, `Sync ${file.path} after conflict`, remoteFile.sha);
     }
 
     this.settings.remoteShas[file.path] = result.file.sha;

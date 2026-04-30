@@ -2,6 +2,7 @@ import { encodeRepoPath, joinVaultPath, normalizePrefix, toRelativeVaultPath } f
 
 const GITHUB_API = "https://api.github.com";
 const WRITE_RETRIES = 3;
+const INTERNAL_PREFIX = ".telegram-vault-bridge/";
 
 export class GitHubApiError extends Error {
   constructor(status, code, message) {
@@ -86,6 +87,7 @@ export async function listVaultFiles() {
   return (tree?.tree || [])
     .filter((entry) => entry.type === "blob")
     .filter((entry) => entry.path.startsWith(prefix))
+    .filter((entry) => !toRelativeVaultPath(config.vaultPath, entry.path).startsWith(INTERNAL_PREFIX))
     .map((entry) => ({
       path: toRelativeVaultPath(config.vaultPath, entry.path),
       sha: entry.sha,

@@ -35,9 +35,42 @@ let telegramDailyContent = null;
 let routedContent = null;
 let groupedContent = null;
 let conflictPutAttempts = 0;
+const uploadChunks = new Map();
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async (url, options = {}) => {
   calls.push({ url: String(url), options });
+
+  if (String(url).includes("/contents/.telegram-vault-bridge/uploads/")) {
+    const chunkKey = decodeURIComponent(String(url).split("/contents/")[1].split("?")[0]);
+
+    if (options.method === "PUT") {
+      const payload = JSON.parse(options.body);
+      uploadChunks.set(chunkKey, payload.content);
+      return Response.json({
+        content: { sha: `chunk-sha-${uploadChunks.size}` },
+        commit: { sha: `chunk-commit-${uploadChunks.size}` }
+      });
+    }
+
+    if (options.method === "DELETE") {
+      uploadChunks.delete(chunkKey);
+      return Response.json({
+        commit: { sha: "delete-chunk-commit-sha" }
+      });
+    }
+
+    const content = uploadChunks.get(chunkKey);
+    if (content) {
+      return Response.json({
+        type: "file",
+        sha: `read-${chunkKey}`,
+        size: Math.floor(content.length * 0.75),
+        content
+      });
+    }
+
+    return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+  }
 
   if (String(url).includes("/contents/Notes/test.md")) {
     if (options.method === "PUT") {
@@ -71,6 +104,22 @@ globalThis.fetch = async (url, options = {}) => {
       return Response.json({
         content: { sha: "image-sha" },
         commit: { sha: "image-commit-sha" }
+      });
+    }
+
+    return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+  }
+
+  if (String(url).includes("/contents/Attachments/chunked.pdf")) {
+    if (options.method === "PUT") {
+      const payload = JSON.parse(options.body);
+      if (payload.content !== Buffer.from([1, 2, 3, 4, 5, 6]).toString("base64")) {
+        throw new Error("chunked binary content was not reassembled correctly");
+      }
+
+      return Response.json({
+        content: { sha: "chunked-pdf-sha" },
+        commit: { sha: "chunked-pdf-commit-sha" }
       });
     }
 
@@ -238,6 +287,49 @@ await fileHandler(binaryReq, binaryRes);
 
 if (binaryRes.statusCode !== 200 || binaryRes.body?.file?.sha !== "image-sha") {
   throw new Error(`binary file handler failed: ${JSON.stringify(binaryRes.body)}`);
+}
+
+for (const [chunkIndex, bytes] of [
+  [0, [1, 2, 3]],
+  [1, [4, 5, 6]]
+]) {
+  const chunkReq = {
+    method: "PUT",
+    headers: { "x-sync-token": "sync-test-token" },
+    query: { path: "Attachments/chunked.pdf" },
+    body: {
+      uploadId: "chunked-test-upload",
+      chunkIndex,
+      totalChunks: 2,
+      chunkBase64: Buffer.from(bytes).toString("base64")
+    }
+  };
+  const chunkRes = makeRes();
+  await fileHandler(chunkReq, chunkRes);
+  if (chunkRes.statusCode !== 200 || chunkRes.body?.file?.chunk !== chunkIndex) {
+    throw new Error(`chunk upload failed: ${JSON.stringify(chunkRes.body)}`);
+  }
+}
+
+const chunkFinalizeReq = {
+  method: "PUT",
+  headers: { "x-sync-token": "sync-test-token" },
+  query: { path: "Attachments/chunked.pdf" },
+  body: {
+    uploadId: "chunked-test-upload",
+    totalChunks: 2,
+    finalize: true
+  }
+};
+const chunkFinalizeRes = makeRes();
+await fileHandler(chunkFinalizeReq, chunkFinalizeRes);
+
+if (
+  chunkFinalizeRes.statusCode !== 200 ||
+  chunkFinalizeRes.body?.file?.sha !== "chunked-pdf-sha" ||
+  uploadChunks.size !== 0
+) {
+  throw new Error(`chunk finalize failed: ${JSON.stringify(chunkFinalizeRes.body)}`);
 }
 
 const largeReadReq = {
